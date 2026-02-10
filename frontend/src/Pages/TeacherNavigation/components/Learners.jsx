@@ -51,23 +51,17 @@ const Learners = ({
     }
   }
 
-  // Define cluster styles - different shapes and colors for each cluster
+  // Define cluster styles - standardizing colors and shapes
   const getClusterStyle = (clusterId) => {
-    const styles = {
-      1: { shape: "rect", color: "#ff6b6b", borderColor: "#c92a2a" }, // Red Rectangle
-      2: { shape: "circle", color: "#4ecdc4", borderColor: "#0a9396" }, // Teal Circle
-      3: { shape: "triangle", color: "#45b7d1", borderColor: "#1971c2" }, // Blue Triangle
-      4: { shape: "diamond", color: "#96ceb4", borderColor: "#2f9e44" }, // Green Diamond
-      5: { shape: "hexagon", color: "#feca57", borderColor: "#f08c00" }, // Yellow Hexagon
+    const colors = ["#667eea", "#FF6B6B", "#11998e", "#FC466B", "#f6d365", "#795548", "#607d8b"];
+    const shapes = ["rect", "circle", "triangle", "diamond", "hexagon"];
+    
+    const index = Number(clusterId);
+    return {
+      shape: shapes[index % shapes.length],
+      color: colors[index % colors.length],
+      borderColor: "rgba(0, 0, 0, 0.4)",
     };
-    // Default to light gray rectangle if no cluster assigned
-    return (
-      styles[clusterId] || {
-        shape: "rect",
-        color: "#ffbaba",
-        borderColor: "rgba(34, 6, 6, 1)",
-      }
-    );
   };
 
   const taIcon = "\uf19d"; // Graduation Cap
@@ -94,11 +88,9 @@ const Learners = ({
       .style("visibility", "visible")
       .html(
         `<div>
-          <strong>${enrolledLearner.learner_name || "Learner"}</strong><br>
-          Position: ${pos[0].toFixed(3)}, ${pos[1].toFixed(3)}<br>
-          <strong>Cluster: ${
-            cluster_id !== undefined && cluster_id !== null ? cluster_id : "N/A"
-          }</strong>
+          <strong style="color:#667eea">${enrolledLearner.learner_name || "Learner"}</strong><br>
+          <strong>Cluster:</strong> ${cluster_id !== undefined && cluster_id !== null ? cluster_id : "N/A"}<br>
+          <strong>Position:</strong> ${pos[0].toFixed(3)}, ${pos[1].toFixed(3)}
         </div>`
       )
       .style("left", `${event.pageX + 15}px`)
@@ -230,7 +222,7 @@ const Learners = ({
           textAnchor="middle"
           style={{ pointerEvents: "none" }}
         >
-          {enrolledLearner.learner_name}
+          {enrolledLearner.learner_name} {cluster_id !== null && cluster_id !== undefined ? `(G${cluster_id})` : ""}
         </text>
 
         {/* Cluster badge */}

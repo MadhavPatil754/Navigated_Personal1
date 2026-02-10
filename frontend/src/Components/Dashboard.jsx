@@ -20,8 +20,7 @@ import { useNavigate } from "react-router-dom";
 import { ButtonGroup, Button, Dropdown, DropdownButton } from "react-bootstrap";
 import { getResponseGet } from "../lib/utils";
 import PolylineChart from "./PolylineChart";
-import ClusterTable from "/Users/madhavsanjaypatil/Documents/dcp/Interview/Navigated_React-main/frontend/src/Components/ClusterTable.jsx"; // adjust path if file location differs
-// if Dashboard lives under src/Pages, use ../Components/ClusterTable
+import ClusterTable from "./ClusterTable";
 
 
 export const containerStyle = {
@@ -139,6 +138,9 @@ const Dashboard = ({
 }) => {
   const activitiesState = useState([]);
   const [showSummary, setShowSummmary] = useState(false);
+  // Generic Snackbar State
+  const [snackbarMessage, setSnackbarMessage] = useState("");
+  const [snackbarSeverity, setSnackbarSeverity] = useState("success");
   const [show, setShow] = useState(false);
   const [target, setTarget] = useState(null);
   const ref = useRef(null);
@@ -166,6 +168,7 @@ const Dashboard = ({
   const [prevPos, setPrevPos] = useState(null);
 
   const [openPoly, setOpenPoly] = useState(false);
+  const [clusters, setClusters] = useState([]);
 
   const navigate = useNavigate();
 
@@ -299,7 +302,7 @@ const Dashboard = ({
 
   const handleSummaryClose = () => {
     setShowSummmary(false);
-    setOpen(true);
+    // Do not force open snackbar on manual close
   };
 
   const handleCloseAlert = (event, reason) => {
@@ -366,6 +369,7 @@ const Dashboard = ({
               courseId={courseId}
               learnerAtResourcePos={learnerAtResourcePos}
               setLearnerAtResourcePos={setLearnerAtResourcePos}
+              clusters={clusters}
             />
           </div>
 
@@ -421,7 +425,12 @@ const Dashboard = ({
 
             <Button
               id="summarise-learning"
-              onClick={() => setShowSummmary((curr) => !curr)}
+              onClick={() => {
+                if (!selectedTopicId && topicData && topicData.length > 0) {
+                   setSelectedTopicId(topicData[0].id);
+                }
+                setShowSummmary((curr) => !curr);
+              }}
             >
               {!showSummary && "Summarise My Learning"}
               {showSummary && "Hide my summary"}
@@ -478,6 +487,8 @@ const Dashboard = ({
                   activitiesState={activitiesState}
                   learnerPosState={learnerPosState}
                   setOpen={setOpen}
+                  setSnackbarMessage={setSnackbarMessage}
+                  setSnackbarSeverity={setSnackbarSeverity}
                   setPrevPos={setPrevPos}
                   enrollId={enrolledLearner?.enroll_id}
                   summary={summary}
@@ -499,14 +510,16 @@ const Dashboard = ({
               open={open}
               autoHideDuration={6000}
               onClose={handleCloseAlert}
+              anchorOrigin={{ vertical: "top", horizontal: "center" }}
+              style={{ zIndex: 9999 }}
             >
               <Alert
                 onClose={handleCloseAlert}
-                severity="success"
+                severity={snackbarSeverity}
                 variant="filled"
                 sx={{ width: "100%" }}
               >
-                {learnerPosState[0] &&
+                {snackbarMessage || (learnerPosState[0] &&
                   learnerPosState[0].length > 0 &&
                   prevPos &&
                   prevPos.length > 0 &&
@@ -518,9 +531,9 @@ const Dashboard = ({
                       )} to ${learnerPosState[0][0].toFixed(
                         3
                       )}, ${learnerPosState[0][1].toFixed(3)}`
-                    : `Your position is now at ${learnerPosState[0][0].toFixed(
+                    : `Your position is updated to ${learnerPosState[0][0].toFixed(
                         3
-                      )}, ${learnerPosState[0][1].toFixed(3)}`)}
+                      )}, ${learnerPosState[0][1].toFixed(3)}`))}
               </Alert>
             </Snackbar>
 
@@ -540,13 +553,8 @@ const Dashboard = ({
             {/* CLUSTERS TABLE: teacher view for topic clustering */}
             <ClusterTable
               courseId={courseId}
-              topicId={
-                /* use your selectedTopicId prop/state here */ selectedTopicId ||
-                (topicData && topicData[0]?.id)
-              }
+              onClustersLoaded={setClusters}
               onHighlightCluster={(cluster) => {
-                // optional: call something that highlights cluster on the map
-                // you can pass this to TeacherMap by lifting state or using an event emitter
                 console.log("Highlight cluster", cluster);
               }}
             />

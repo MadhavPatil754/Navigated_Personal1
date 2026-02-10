@@ -28,7 +28,7 @@ api.interceptors.response.use(
 	(response) => response,
 	async (error) => {
 		// If the error status is 401, it means the token has expired and we need to redirect to login
-		if (error.response.status === 401) {
+		if (error.response?.status === 401) {
 			// Redirect to login
 			console.log(
 				"Redirecting to the login page - Access Token expired !!"

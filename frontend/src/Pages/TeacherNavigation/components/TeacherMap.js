@@ -29,6 +29,7 @@ const TeacherMap = ({
   needsReload,
   selectedTopicId,
   setSelectedTopicId,
+  highlightedCluster,
 }) => {
   const [data, setData] = useState([]);
   const [moduleData, setModuleData] = useState([]);
@@ -36,6 +37,7 @@ const TeacherMap = ({
   const [topicsData, setTopicsData] = useState([]);
 
   // 🔹 New: clusters from backend
+  const [clusters, setClusters] = useState([]); // full cluster objects (centroids, etc.)
   const [clusterAssignments, setClusterAssignments] = useState({}); // enroll_id -> cluster_id
   const [clusterKeywords, setClusterKeywords] = useState({}); // cluster_id -> [keywords]
 
@@ -161,47 +163,43 @@ const TeacherMap = ({
   // 🔹 NEW: Load cluster assignments + keywords for selected topic
   useEffect(() => {
     const loadClustersForTopic = async () => {
-      // Need a topic chosen + course
-      if (!courseId || !selectedTopicId) {
-        setClusterAssignments({});
-        setClusterKeywords({});
-        return;
-      }
+      if (!courseId) return;
 
       try {
-        const response = await getResponseGet(
-          `/summary-clusters/${courseId}/${selectedTopicId}`
-        );
+        // 🔹 Use /course-clusters/ if no topic is selected for a global view
+        const endpoint = selectedTopicId 
+          ? `/summary-clusters/${courseId}/${selectedTopicId}`
+          : `/course-clusters/${courseId}`;
+        
+        console.log("Fetching clusters from:", endpoint);
+        const response = await getResponseGet(endpoint);
 
         if (response?.data?.clusters) {
-          const assignments = {}; // enroll_id -> cluster_id
-          const keywordsMap = {}; // cluster_id -> [keywords]
+          const fetchedClusters = response.data.clusters;
+          setClusters(fetchedClusters);
 
-          response.data.clusters.forEach((cluster) => {
+          const assignments = {};
+          const keywordsMap = {};
+
+          fetchedClusters.forEach((cluster) => {
             const cid = cluster.cluster_index;
             keywordsMap[cid] = cluster.top_keywords || [];
 
             (cluster.learners || []).forEach((learner) => {
-              // Convert to string to ensure consistent key type
               assignments[String(learner.enroll_id)] = cid;
             });
           });
 
           setClusterAssignments(assignments);
           setClusterKeywords(keywordsMap);
-
-          console.log("Loaded cluster assignments:", assignments);
-          console.log("Loaded cluster keywords:", keywordsMap);
-          console.log("Raw cluster response:", response.data);
-          console.log("Number of learners with cluster assignments:", Object.keys(assignments).length);
-          console.log("Sample enroll_ids from assignments:", Object.keys(assignments).slice(0, 5));
         } else {
-          console.log("No clusters found in response");
+          setClusters([]);
           setClusterAssignments({});
           setClusterKeywords({});
         }
       } catch (err) {
         console.error("Failed to load summary clusters:", err);
+        setClusters([]);
         setClusterAssignments({});
         setClusterKeywords({});
       }
@@ -209,6 +207,35 @@ const TeacherMap = ({
 
     loadClustersForTopic();
   }, [courseId, selectedTopicId]);
+
+  // 🔹 NEW: Zoom to highlighted cluster
+  useEffect(() => {
+    if (highlightedCluster && svgRef.current && zoomRef.current) {
+      const { centroid_x, centroid_y } = highlightedCluster;
+      const tx = xScale(centroid_x);
+      const ty = yScale(centroid_y);
+
+      const svg = d3.select(svgRef.current);
+      const zoom = zoomRef.current;
+
+      // Calculate a comfortable zoom scale
+      const zoomScale = 1.2; 
+      
+      // Center the centroid in the middle of the container
+      const containerWidth = dimensions.width || 1000;
+      const containerHeight = dimensions.height || 800;
+
+      svg.transition()
+        .duration(750)
+        .call(
+          zoom.transform,
+          d3.zoomIdentity
+            .translate(containerWidth / 2, containerHeight / 2)
+            .scale(zoomScale)
+            .translate(-tx, -ty)
+        );
+    }
+  }, [highlightedCluster, xScale, yScale, dimensions]);
 
   useEffect(() => {
     if (minPoint && topicsData && topicsData.length > 0) {
@@ -427,8 +454,8 @@ const TeacherMap = ({
           {enrolledLearnersByCourse.length > 0 ? (
             showAllLearners ? (
               enrolledLearnersByCourse.map((d) => {
-                // Convert to string to match the key type in assignments
-                const clusterId = clusterAssignments[String(d.enroll_id)];
+                // 🔹 FIX: use global cluster_index from Learner model if topic assignment is missing
+                const clusterId = clusterAssignments[String(d.enroll_id)] ?? d.cluster_index;
                 console.log(`Learner ${d.learner_name} (enroll_id: ${d.enroll_id}) -> Cluster: ${clusterId}`);
                 return (
                   <React.Fragment key={d.enroll_id}>
@@ -451,6 +478,79 @@ const TeacherMap = ({
           ) : (
             <div>Loading or no data available</div>
           )}
+          {showClusters && clusters && clusters.length > 0 && clusters.map((cluster) => {
+            const clusterColor = ["#667eea", "#FF6B6B", "#11998e", "#FC466B", "#f6d365"][cluster.cluster_index % 5] || "#999";
+            const cx = xScale(cluster.centroid_x);
+            const cy = yScale(cluster.centroid_y);
+
+            return (
+              <g key={`cluster-group-${cluster.cluster_index}`}>
+                {/* Lines from learners to centroid */}
+                {(cluster.learners || []).map((learner) => {
+                  if (learner.x_coordinate === null || learner.y_coordinate === null) return null;
+                  return (
+                    <line
+                      key={`line-${cluster.cluster_index}-${learner.enroll_id}`}
+                      x1={xScale(learner.x_coordinate)}
+                      y1={yScale(learner.y_coordinate)}
+                      x2={cx}
+                      y2={cy}
+                      stroke={clusterColor}
+                      strokeWidth={1 * inverseScale}
+                      strokeOpacity={0.4}
+                      strokeDasharray="4 2"
+                    />
+                  );
+                })}
+
+                {/* Centroid Star Marker */}
+                <g
+                  onMouseOver={(e) => {
+                    const tooltip = d3.select(tooltipRef.current);
+                    tooltip
+                      .style("visibility", "visible")
+                      .html(
+                        `<div>
+                          <strong style="color:${clusterColor}">Cluster ${cluster.cluster_index}</strong><br/>
+                          <strong>Keywords:</strong> ${(cluster.top_keywords || []).join(", ") || "None"}
+                        </div>`
+                      )
+                      .style("left", `${e.pageX + 10}px`)
+                      .style("top", `${e.pageY - 40}px`);
+                  }}
+                  onMouseMove={(e) => {
+                    const tooltip = d3.select(tooltipRef.current);
+                    tooltip
+                      .style("left", `${e.pageX + 10}px`)
+                      .style("top", `${e.pageY - 40}px`);
+                  }}
+                  onMouseOut={() => {
+                    const tooltip = d3.select(tooltipRef.current);
+                    tooltip.style("visibility", "hidden");
+                  }}
+                >
+                  <path
+                    d={d3.symbol().type(d3.symbolStar).size(200 * inverseScale)()}
+                    transform={`translate(${cx}, ${cy})`}
+                    fill={clusterColor}
+                    stroke="white"
+                    strokeWidth={1 * inverseScale}
+                    style={{ cursor: "pointer" }}
+                  />
+                  <text
+                    x={cx}
+                    y={cy - 15 * inverseScale}
+                    fill={clusterColor}
+                    fontSize={`${10 * inverseScale}px`}
+                    fontWeight="bold"
+                    textAnchor="middle"
+                  >
+                    G{cluster.cluster_index}
+                  </text>
+                </g>
+              </g>
+            );
+          })}
 
           {journeyData && showJourney && (
             <JourneyMap

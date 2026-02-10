@@ -10,14 +10,13 @@ print("this should run only once")
 
 app: Flask = Flask(__name__)
 
-CORS(app)
+CORS(app, resources={r"/*": {"origins": "*"}})
 
 # MySQL connection config — use your existing DB
 app.config["MYSQL_HOST"] = "localhost"
 app.config["MYSQL_USER"] = "otageri"
 app.config["MYSQL_PASSWORD"] = "784512963"
 app.config["MYSQL_DB"] = "navigated_learning"
-
 
 mysql: MySQL = MySQL(app)
 

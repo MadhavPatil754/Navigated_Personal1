@@ -2,7 +2,7 @@
 // It fetches and manages course-specific data, including enrolled learners, modules, and topics. The component also handles 
 // displaying learner activity, showing/hiding a learner's polyline, and provides options to add new resources and quizzes to the course.
 import React, { useEffect, useRef, useState } from "react";
-import ClusterTable from "/Users/madhavsanjaypatil/Documents/dcp/Interview/Navigated_React-main/frontend/src/Components/ClusterTable.jsx";
+import ClusterTable from "../../Components/ClusterTable";
 
 import {
     colStyleLeft,
@@ -57,6 +57,7 @@ const TeacherNavigation = ({
     const [enrollId, setEnrollId] = useState(null);
     const [enrollPolyline, setEnrollPolyline] = useState([]);
     const [selectedTopicId, setSelectedTopicId] = useState(null);
+    const [highlightedCluster, setHighlightedCluster] = useState(null);
     // console.log("enrollId is ", JSON.parse(localStorage.getItem("currentLearner"))?.enroll_id);
     console.log("enrolledLearner: ", enrolledLearner);
     // console.log("currentLearner in index.js is : ", JSON.parse(localStorage.getItem("currentLearner")));
@@ -289,25 +290,11 @@ const TeacherNavigation = ({
             </Button>
           </div>
           
-          {/* Topic Selection List */}
-          <div style={{ padding: "10px", backgroundColor: "#f8f9fa", borderBottom: "1px solid #ddd" }}>
-            <strong>Select Topic: </strong>
-            {topicData.map((t) => (
-              <Button 
-                key={t.id} 
-                variant={selectedTopicId === t.id ? "primary" : "outline-primary"}
-                size="sm"
-                style={{ marginRight: "5px", marginBottom: "5px" }}
-                onClick={() => setSelectedTopicId(t.id)}
-              >
-                {t.name}
-              </Button>
-            ))}
-          </div>
 
-          <div style={{ display: "flex" }}>
-            <div id="learner-map" style={colStyleLeft}>
-              {/* Learner map */}
+
+          {/* Top Row: Map (Full Width) */}
+          <div style={{ display: "flex", flexDirection: "column", width: "100%", padding: "10px" }}>
+             <div id="learner-map" style={{ width: "100%", height: "500px", marginBottom: "20px" }}>
               <TeacherMap
                 activitiesState={activitiesState}
                 learnerPosState={learnerPosState}
@@ -319,61 +306,84 @@ const TeacherNavigation = ({
                 needsReload={resNeedReload}
                 selectedTopicId={selectedTopicId}
                 setSelectedTopicId={setSelectedTopicId}
+                highlightedCluster={highlightedCluster}
               />
             </div>
+          </div>
 
-            {activitiesState[0].length > 0 && (
-              <div style={dropdownSectionStyle}>
-                <br />
-                <Button onClick={() => setOpenPoly((curr) => !curr)}>
-                  See polyline
-                </Button>
-                <br />
-                <BootstrapDialog
-                  onClose={handleClose}
-                  aria-labelledby="customized-dialog-title"
-                  open={openPoly}
-                >
-                  <DialogTitle sx={{ m: 0, p: 2 }} id="customized-dialog-title">
-                    Learner Polyline
-                  </DialogTitle>
-                  <IconButton
-                    aria-label="close"
-                    onClick={handleClose}
-                    sx={(theme) => ({
-                      position: "absolute",
-                      right: 8,
-                      top: 8,
-                      color: theme.palette.grey[500],
-                    })}
+          {/* Bottom Row: Clusters (Left) & Activity (Right) */}
+          <div style={{ display: "flex", padding: "0 20px 40px 20px", gap: "20px", borderTop: "1px solid #eee" }}>
+            
+            {/* Left Column: Cohort Insights */}
+            <div style={{ flex: "2", minWidth: "0" }}>
+                <h3 style={{ marginTop: "30px", fontWeight: 700, color: "#2c3e50" }}>Cohort Insights</h3>
+                <p style={{ color: "#7f8c8d", fontSize: "0.95rem" }}>
+                    Analyze learner grouping, core concepts, and top-performing themes across the course.
+                </p>
+                <ClusterTable
+                    courseId={courseId}
+                    topicId={selectedTopicId}
+                    onHighlightCluster={(cluster) => {
+                        console.log("Teacher highlighting cluster:", cluster);
+                        setHighlightedCluster(cluster);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                />
+            </div>
+
+            {/* Right Column: Learning Journey & Actions */}
+            <div style={{ flex: "1", minWidth: "300px", borderLeft: "1px solid #eee", paddingLeft: "20px" }}>
+                <h3 style={{ marginTop: "30px", fontWeight: 700, color: "#2c3e50" }}>Activity & Actions</h3>
+                
+                {activitiesState[0].length > 0 && (
+                <div style={{ ...dropdownSectionStyle, marginBottom: "20px" }}>
+                  <Button onClick={() => setOpenPoly((curr) => !curr)} style={{ marginBottom: "10px" }}>
+                    See polyline
+                  </Button>
+                  <BootstrapDialog
+                    onClose={handleClose}
+                    aria-labelledby="customized-dialog-title"
+                    open={openPoly}
                   >
-                    <CloseIcon />
-                  </IconButton>
-                  <DialogContent>
-                    {currLearner?.polyline ? (
-                      <PolylineChart
-                        polyline={enrollPolyline}
-                        topicData={topicData}
-                      />
-                    ) : (
-                      <div>Could not load learner polyline!</div>
-                    )}
-                  </DialogContent>
-                </BootstrapDialog>
-                <br />
-                <Button onClick={() => navigate("/polylines-list")}>
-                  Polylines List
-                </Button>
-              </div>
-            )}
-
-            <div id="learning-journey" style={colStyleRight}>
+                    <DialogTitle sx={{ m: 0, p: 2 }} id="customized-dialog-title">
+                      Learner Polyline
+                    </DialogTitle>
+                    <IconButton
+                      aria-label="close"
+                      onClick={handleClose}
+                      sx={(theme) => ({
+                        position: "absolute",
+                        right: 8,
+                        top: 8,
+                        color: theme.palette.grey[500],
+                      })}
+                    >
+                      <CloseIcon />
+                    </IconButton>
+                    <DialogContent>
+                      {currLearner?.polyline ? (
+                        <PolylineChart
+                          polyline={enrollPolyline}
+                          topicData={topicData}
+                        />
+                      ) : (
+                        <div>Could not load learner polyline!</div>
+                      )}
+                    </DialogContent>
+                  </BootstrapDialog>
+                  <Button onClick={() => navigate("/polylines-list")}>
+                    Polylines List
+                  </Button>
+                </div>
+              )}
+              
               <Activity
                 activitiesState={activitiesState}
                 enrolledLearnersByCourse={enrolledLearnersByCourse}
                 setLearnersRefresh={setLearnersRefresh}
               />
             </div>
+
           </div>
           <AddResource
             show={addResVisible}
@@ -388,14 +398,6 @@ const TeacherNavigation = ({
             onSuccess={() => setResNeedReload(true)}
           />
         </div>
-        <ClusterTable
-          courseId={courseId}
-          topicId={selectedTopicId} // ensure this variable exists in that component
-          onHighlightCluster={(cluster) => {
-            // if TeacherMap is sibling, you may need to lift state
-            console.log("teacher nav highlight", cluster);
-          }}
-        />
       </>
     );
 };

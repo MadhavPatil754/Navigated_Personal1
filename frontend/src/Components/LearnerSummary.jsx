@@ -21,31 +21,36 @@ const LearnerSummary = ({
   setEnrolledLearner,
   courseId,
   topicId, // 🔹 NEW: topic-wise summary
+  setSnackbarMessage,
+  setSnackbarSeverity,
 }) => {
   const [loading, setLoading] = useState(false);
-  const [alertOpen, setAlertOpen] = useState(false);
 
   const countWords = (text) => {
     return text.trim().split(/\s+/).length;
   };
 
-  const handleCloseAlert = (event, reason) => {
-    if (reason === "clickaway") return;
-    setAlertOpen(false);
-  };
-
   const updatePosition = async () => {
     const wordCount = countWords(summary);
+    
+    // DEBUG: Force Alert
+    alert(`DEBUG START:\nWords: ${wordCount}\nTopicID: ${topicId}\nCourseID: ${courseId}`);
 
-    // Check if word count is greater than 100
-    if (wordCount < 100) {
-      setAlertOpen(true);
+    // Check if word count is greater than 3 (Relaxed for testing)
+    if (wordCount < 3) {
+      alert("Validation Fail: Word count too low");
+      setSnackbarSeverity("error");
+      setSnackbarMessage("Summary should contain at least 3 words.");
+      setOpen(true);
       return;
     }
 
     if (!topicId) {
+      alert("Validation Fail: Missing Topic ID");
       console.error("Missing topicId for topic-wise summary clustering");
-      setAlertOpen(true);
+      setSnackbarSeverity("error");
+      setSnackbarMessage("Missing topic ID.");
+      setOpen(true);
       return;
     }
 
@@ -61,11 +66,20 @@ const LearnerSummary = ({
       };
 
       console.log("Calling /api/summary with:", payload);
+      alert("TRACE: Calling Backend...");  // Trace Point 1
 
       const summaryResponse = await getResponsePost("/api/summary", payload);
+      
+      alert(`TRACE: Backend Returned. Status: ${summaryResponse?.status || "Unknown"}`); // Trace Point 2
 
       if (!summaryResponse?.data) {
-        console.error("No data returned from /api/summary");
+        const errorMsg = summaryResponse?.message || "No message";
+        const errorStatus = summaryResponse?.response?.status || "No status";
+        const errorData = JSON.stringify(summaryResponse?.response?.data || "No data");
+        
+        alert(`Backend Fail Details:\nMessage: ${errorMsg}\nStatus: ${errorStatus}\nResponse: ${errorData}`);
+        
+        console.error("No data returned from /api/summary", summaryResponse);
         setLoading(false);
         return;
       }
@@ -149,32 +163,33 @@ const LearnerSummary = ({
       console.log("Position updated successfully:", newPositions);
       console.log("Cluster ID:", cluster_id);
 
-      setLoading(false);
-      setSummary("");
-      setShowSummary(false);
+      console.log("Success! Triggering Snackbar and closing modal...");
+      
+      // SUCCESS Feedback
+      setSnackbarSeverity("success");
+      setSnackbarMessage("Summary submitted successfully! Position updated.");
       setOpen(true);
+      alert("Success! Closing modal.");
+      
+      // Close Modal with slight delay to ensure state propagates
+      setTimeout(() => {
+        setShowSummary(false);
+      }, 100);
+      
     } catch (error) {
+      alert(`Error Exception: ${error.message}`);
       console.error("Error in updatePosition:", error);
       setLoading(false);
+      
+      // ERROR Feedback
+      setSnackbarSeverity("error");
+      setSnackbarMessage("Failed to submit summary. Please try again.");
+      setOpen(true);
     }
   };
 
   return (
     <>
-      <Snackbar
-        open={alertOpen}
-        autoHideDuration={6000}
-        onClose={handleCloseAlert}
-      >
-        <Alert
-          onClose={handleCloseAlert}
-          severity="error"
-          variant="filled"
-          sx={{ width: "100%" }}
-        >
-          Summary should contain at least 100 words and a valid topic.
-        </Alert>
-      </Snackbar>
 
       {showSummary && (
         <div className="learnerSummaryBody">

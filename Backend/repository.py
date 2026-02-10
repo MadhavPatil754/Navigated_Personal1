@@ -645,7 +645,7 @@ def teacher_course(id):
                 Course.teacher_id == id,
                 Course.teacher_id_1 == id,
                 Course.teacher_id_2 == id
-            )).all()
+            )).order_by(Course.id.desc()).all()
     for course in courses:
 
         assigned_courses.append({
@@ -696,7 +696,7 @@ def teacher_course_unassigned(id):
         Course.teacher_id.is_(None),
         Course.teacher_id_1.is_(None),
         Course.teacher_id_2.is_(None)
-    )).all()
+    )).order_by(Course.id.desc()).all()
     for course in courses:
         if course.teacher_id != id and course.teacher_id_1 != id and course.teacher_id_2 != id:
             unassigned_courses.append({
@@ -776,7 +776,7 @@ def user_enrolled_courses(userId: int):
                     Course.teacher_id == user.teacher_id,
                     Course.teacher_id_1 == user.teacher_id,
                     Course.teacher_id_2 == user.teacher_id
-                )).all()
+                )).order_by(Course.id.desc()).all()
         for course in courses:
             enrolled_courses.append({
                 'role': 'teacher',
@@ -784,6 +784,9 @@ def user_enrolled_courses(userId: int):
                 'course_name': course.name,
                 'course_description': course.description
             })
+    
+    # Sort all enrolled courses by ID descending
+    enrolled_courses.sort(key=lambda x: x['course_id'], reverse=True)
     return jsonify(enrolled_courses)
 
 # # learner related
@@ -855,7 +858,9 @@ def enrolled_learner_data(id, id2):
         "accessible_resources": enroll.accessible_resources,
         "learner_id": enroll.learner_id,
         "course_id": enroll.course_id,
-        "ta_id": enroll.ta_id  # 🔹 Added ta_id here
+        "ta_id": enroll.ta_id,
+        "cluster_id": enroll.cluster_id,
+        "cluster_index": enroll.cluster.cluster_index if enroll.cluster else None
     }
 
 
@@ -926,7 +931,9 @@ def enrolled_learners_by_course(course_id):
             "enroll_id": enroll.id,
             "polyline": enroll.polyline,
             "learner_name": learner_name,
-            "ta_id": enroll.ta_id
+            "ta_id": enroll.ta_id,
+            "cluster_id": enroll.cluster_id,
+            "cluster_index": enroll.cluster.cluster_index if enroll.cluster else None
         })
 
     # Return the list of enrollments

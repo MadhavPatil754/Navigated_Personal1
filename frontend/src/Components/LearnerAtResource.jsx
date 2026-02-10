@@ -12,6 +12,7 @@ const LearnerAtResource = ({
     xScale,
     yScale,
     pos,
+    enrolledLearner
 }) => {
     //   const pos = [enrolledLearner.x_coordinate, enrolledLearner.y_coordinate];
     const inverseScale = Math.min(1 / transform.k, 1.1);
@@ -22,8 +23,9 @@ const LearnerAtResource = ({
             .style("visibility", "visible")
             .html(
                 `<div>
-            <strong>Learner:</strong><br>
-            Position: ${pos[0].toFixed(3)}, ${pos[1].toFixed(3)}
+            <strong style="color:#667eea">${enrolledLearner?.learner_name || "Learner"}</strong><br/>
+            <strong>Cluster:</strong> ${enrolledLearner?.cluster_index !== null ? enrolledLearner?.cluster_index : "N/A"}<br/>
+            <strong>Position:</strong> ${pos[0].toFixed(3)}, ${pos[1].toFixed(3)}
             </div>`
             )
             .style("left", `${event.pageX + 15}px`)

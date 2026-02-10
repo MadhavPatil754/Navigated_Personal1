@@ -28,211 +28,215 @@ summary_bp = Blueprint("summary_bp", __name__)
 
 @summary_bp.route("/api/summary", methods=["POST"])
 def submit_learning_summary():
-    data = request.get_json() or {}
+    try:
+        data = request.get_json() or {}
 
-    enroll_id = data.get("enroll_id")
-    course_id = data.get("course_id")
-    topic_id = data.get("topic_id")
-    summary_text = data.get("summary_text", "")
+        enroll_id = data.get("enroll_id")
+        course_id = data.get("course_id")
+        topic_id = data.get("topic_id")
+        summary_text = data.get("summary_text", "")
 
-    # ---- basic validation ----
-    if not enroll_id or not course_id or not topic_id or not summary_text:
-        return jsonify({"error": "Missing enroll_id, course_id, topic_id or summary_text"}), 400
+        # ---- basic validation ----
+        if not enroll_id or not course_id or not topic_id or not summary_text:
+            return jsonify({"error": "Missing enroll_id, course_id, topic_id or summary_text"}), 400
 
-    enroll = Enroll.query.get(enroll_id)
-    if not enroll:
-        return jsonify({"error": "Invalid enroll_id"}), 400
+        enroll = Enroll.query.get(enroll_id)
+        if not enroll:
+            return jsonify({"error": "Invalid enroll_id"}), 400
 
-    # Optional: sanity check that this topic belongs to this course
-    topic = Topic.query.get(topic_id)
-    if not topic or topic.course_id != course_id:
-        return jsonify({"error": "topic_id does not belong to given course_id"}), 400
+        # Optional: sanity check that this topic belongs to this course
+        topic = Topic.query.get(topic_id)
+        if not topic or topic.course_id != course_id:
+            return jsonify({"error": "topic_id does not belong to given course_id"}), 400
 
-    # ---- load topic embeddings for this course (unchanged logic) ----
-    topic_embeddings = get_topic_embeddings(course_id)
-    if not topic_embeddings:
-        return jsonify({"error": "No topics/embeddings for this course"}), 400
+        # ---- load topic embeddings for this course (unchanged logic) ----
+        topic_embeddings = get_topic_embeddings(course_id)
+        if not topic_embeddings:
+            return jsonify({"error": "No topics/embeddings for this course"}), 400
 
-    # ---- summary -> polyline + coordinates ----
-    polyline_dicts, x, y = summary_to_coordinates(
-        summary_text,
-        topic_embeddings=topic_embeddings,
-        num_keywords=10,
-        beta=15.0,
-    )
-    polyline_json = json.dumps(polyline_dicts)
+        # ---- summary -> polyline + coordinates ----
+        summary_polyline, _, _ = summary_to_coordinates(
+            summary_text,
+            topic_embeddings=topic_embeddings,
+            num_keywords=10,
+            beta=15.0,
+        )
 
-    # create summary row
-    sc = SummaryCoordinates(
-        enroll_id=enroll_id,
-        course_id=course_id,
-        topic_id=topic_id,
-        summary=summary_text,
-        polyline=polyline_json,
-        x_coordinate=x,
-        y_coordinate=y,
-    )
-    db.session.add(sc)
+        # ---- Aggregation Logic (logic.py Highline) ----
+        # We update the enrollment's cumulative polyline
+        old_polyline_json = enroll.polyline
+        
+        from learning_summary_core import (
+            update_cumulative_polyline, 
+            beta_scale_array, 
+            rad_plot_axes, 
+            radial_centroid,
+            extract_keywords_for_text
+        )
 
-    # update learner's “current position” if you want course-level view
-    enroll.x_coordinate = x
-    enroll.y_coordinate = y
-    enroll.polyline = polyline_json
+        cumulative_poly_list = update_cumulative_polyline(old_polyline_json, summary_polyline)
+        cumulative_poly_json = json.dumps(cumulative_poly_list)
 
-    db.session.flush()  # so sc.id is available
+        # Update 2D position based on CUMULATIVE polyline
+        num_topics = len(topic_embeddings)
+        tlen, theta = rad_plot_axes(num_topics, 1, 1)
+        cx, cy = radial_centroid(np.array(cumulative_poly_list), tlen, theta)
 
-    # ---- recompute clusters for this (course, topic) ----
+        # create summary row (store the specific summary polyline for history)
+        sc = SummaryCoordinates(
+            enroll_id=enroll_id,
+            course_id=course_id,
+            topic_id=topic_id,
+            summary=summary_text,
+            polyline=json.dumps(summary_polyline),
+            x_coordinate=cx,
+            y_coordinate=cy,
+        )
+        db.session.add(sc)
 
-    # only summaries for this course + topic
-    all_summaries = SummaryCoordinates.query.filter_by(
-        course_id=course_id,
-        topic_id=topic_id,
-    ).all()
+        # Update ENROLLMENT (the course-level status)
+        enroll.x_coordinate = cx
+        enroll.y_coordinate = cy
+        enroll.polyline = cumulative_poly_list # Assign LIST directly (db.JSON handles serialization)
 
-    if len(all_summaries) == 0:
-        # should not happen, we just added one
+        db.session.flush()  # so sc.id is available
+
+        # ---- recompute clusters for the ENTIRE COURSE cohort (Course-level clustering) ----
+
+        # 1. Fetch all enrollments for this course
+        all_enrolls = Enroll.query.filter_by(course_id=course_id).all()
+
+        if len(all_enrolls) < 2:
+            # Only one student, just assign to cluster 0 or leave None
+            db.session.commit()
+            return jsonify({
+                "summary_id": sc.id,
+                "new_position": {"x": float(cx), "y": float(cy)},
+                "course_id": course_id,
+                "topic_id": topic_id,
+                "cluster_id": None
+            })
+
+        # 2. Extract cumulative polylines and aggregated keywords
+        enroll_polylines = []
+        keywords_per_enroll = []
+        active_enroll_ids = []
+
+        for en in all_enrolls:
+            if not en.polyline:
+                continue
+            
+            # Safe handle polyline
+            if isinstance(en.polyline, str):
+                try:
+                    pl_data = json.loads(en.polyline)
+                except:
+                    pl_data = []
+            else:
+                pl_data = en.polyline
+
+            # Normalize: If list of dicts (old format), extract 'y'. If list of floats, use as is.
+            final_pl = []
+            if isinstance(pl_data, list) and len(pl_data) > 0:
+                if isinstance(pl_data[0], dict) and 'y' in pl_data[0]:
+                    final_pl = [p['y'] for p in pl_data]
+                else:
+                    final_pl = pl_data
+            else:
+                final_pl = pl_data
+
+            if not final_pl: 
+                continue
+
+            # extra safety: ensure it's a list of numbers AND correct length
+            try:
+                numeric_pl = np.array(final_pl, dtype=float)
+                
+                # Filter out polylines that don't match current topic count (Fixes Inhomogeneous Shape error)
+                if len(numeric_pl) != num_topics:
+                    print(f"Skipping mismatch polyline len={len(numeric_pl)} expected={num_topics} for enroll {en.id}")
+                    continue
+
+                enroll_polylines.append(numeric_pl)
+                active_enroll_ids.append(en.id)
+            except Exception as e:
+                print(f"Skipping malformed polyline for enroll {en.id}: {e}")
+                continue
+
+            # Aggregate keywords from all summaries of THIS enrollment
+            summaries = SummaryCoordinates.query.filter_by(enroll_id=en.id).all()
+            combined_text = " ".join([s.summary for s in summaries])
+            kws, _ = extract_keywords_for_text(combined_text, num_keywords=10)
+            keywords_per_enroll.append(kws)
+
+        if not enroll_polylines:
+            db.session.commit()
+            return jsonify({"summary_id": sc.id})
+
+        # 3. Cluster Enrollments
+        labels, top_keywords = cluster_summaries(enroll_polylines, keywords_per_enroll)
+
+        # 4. Update SummaryCluster table (topic_id=None for course level)
+        # 🔹 Reset Enroll and SummaryCoordinates records first to avoid FK violations
+        Enroll.query.filter_by(course_id=course_id).update({Enroll.cluster_id: None})
+        SummaryCoordinates.query.filter_by(course_id=course_id).update({SummaryCoordinates.cluster_id: None})
+        db.session.flush()
+
+        SummaryCluster.query.filter_by(course_id=course_id, topic_id=None).delete()
+        db.session.flush()
+
+        from collections import defaultdict
+        cluster_points = defaultdict(list)
+
+        # Group positions to find centroids
+        enroll_to_label = {eid: lab for eid, lab in zip(active_enroll_ids, labels)}
+
+        for eid, lab in enroll_to_label.items():
+            en = next((e for e in all_enrolls if e.id == eid), None)
+            if en and en.x_coordinate is not None and en.y_coordinate is not None:
+                cluster_points[int(lab)].append((float(en.x_coordinate), float(en.y_coordinate)))
+
+        # Create new clusters
+        clusters_by_index = {}
+        for lab, pts in cluster_points.items():
+            if not pts: continue
+            avg_cx = sum(p[0] for p in pts) / len(pts)
+            avg_cy = sum(p[1] for p in pts) / len(pts)
+            
+            cluster_obj = SummaryCluster(
+                course_id=course_id,
+                topic_id=None, # Course-level
+                cluster_index=int(lab),
+                centroid_x=avg_cx,
+                centroid_y=avg_cy,
+                top_keywords=top_keywords.get(lab, [])
+            )
+            db.session.add(cluster_obj)
+            db.session.flush()
+            clusters_by_index[lab] = cluster_obj
+
+        # 5. Assign cluster_id to enrollments
+        for en in all_enrolls:
+            if en.id in enroll_to_label:
+                lab = enroll_to_label[en.id]
+                cluster_obj = clusters_by_index.get(int(lab))
+                if cluster_obj:
+                    en.cluster_id = cluster_obj.id
+
         db.session.commit()
+
         return jsonify({
             "summary_id": sc.id,
-            "new_position": {"x": float(x), "y": float(y)},
-            "polyline": polyline_dicts,
-            "cluster_id": None,
-            "cluster_keywords": [],
+            "new_position": {"x": float(cx), "y": float(cy)},
+            "course_id": course_id,
+            "topic_id": topic_id,
+            "cluster_id": enroll.cluster_id,
+            "cluster_index": enroll.cluster.cluster_index if enroll.cluster else None,
+            "cluster_keywords": clusters_by_index.get(enroll_to_label.get(enroll.id)).top_keywords if enroll.id in enroll_to_label and clusters_by_index.get(enroll_to_label.get(enroll.id)) else []
         })
-
-    # prepare polyline arrays and per-summary keywords
-    poly_arrays = []
-    keywords_per_summary = []
-
-    for row in all_summaries:
-        pl = json.loads(row.polyline) if row.polyline else []
-        arr = np.array([p["y"] for p in pl], dtype=float)
-        poly_arrays.append(arr)
-
-        kws, _ = extract_keywords_for_text(row.summary, num_keywords=10)
-        keywords_per_summary.append(kws)
-
-    # cluster_summaries: same as before, but now applied per-topic
-    labels, top_keywords = cluster_summaries(poly_arrays, keywords_per_summary)
-
-    # delete old clusters only for this course+topic
-    SummaryCluster.query.filter_by(course_id=course_id, topic_id=topic_id).delete()
-    db.session.flush()
-
-    from collections import defaultdict
-    cluster_points = defaultdict(list)
-
-    for row, lab in zip(all_summaries, labels):
-        if row.x_coordinate is not None and row.y_coordinate is not None:
-            cluster_points[int(lab)].append(
-                (float(row.x_coordinate), float(row.y_coordinate))
-            )
-
-    clusters_by_index = {}
-    for lab, pts in cluster_points.items():
-        if not pts:
-            continue
-        cx = sum(p[0] for p in pts) / len(pts)
-        cy = sum(p[1] for p in pts) / len(pts)
-        cluster = SummaryCluster(
-            course_id=course_id,
-            topic_id=topic_id,             # 🔴 NEW: per-topic
-            cluster_index=int(lab),
-            centroid_x=cx,
-            centroid_y=cy,
-            top_keywords=top_keywords.get(lab, []),
-        )
-        db.session.add(cluster)
-        db.session.flush()
-        clusters_by_index[lab] = cluster
-
-    # assign cluster_id to each summary
-    for row, lab in zip(all_summaries, labels):
-        cluster_obj = clusters_by_index.get(int(lab))
-        if cluster_obj:
-            row.cluster_id = cluster_obj.id
-
-    db.session.commit()
-
-    # current summary's cluster:
-    current_label = int(labels[-1]) if len(labels) else None
-    current_cluster = clusters_by_index.get(current_label)
-    current_keywords = current_cluster.top_keywords if current_cluster else []
-
-    return jsonify({
-        "summary_id": sc.id,
-        "new_position": {"x": float(x), "y": float(y)},
-        "polyline": polyline_dicts,
-        "cluster_id": sc.cluster_id,
-        "cluster_keywords": current_keywords,
-        "course_id": course_id,
-        "topic_id": topic_id,
-    })
-@summary_bp.route("/summary-clusters/<int:course_id>/<int:topic_id>", methods=["GET"])
-def get_summary_clusters(course_id, topic_id):
-    """
-    Returns per-cluster:
-    - cluster_id (cluster_index)
-    - centroid_x, centroid_y
-    - top_keywords (list)
-    - learners in that cluster (enroll_id, learner_id, learner_name)
-    """
-
-    # 1) All cluster rows for this course + topic
-    clusters = (
-        SummaryCluster.query
-        .filter_by(course_id=course_id, topic_id=topic_id)
-        .all()
-    )
-
-    # 2) All summary_coordinates joined with enroll + learner for this topic
-    rows = (
-        db.session.query(SummaryCoordinates, Enroll, Learner)
-        .join(Enroll, SummaryCoordinates.enroll_id == Enroll.id)
-        .join(Learner, Enroll.learner_id == Learner.id)
-        .filter(
-            SummaryCoordinates.course_id == course_id,
-            SummaryCoordinates.topic_id == topic_id,
-            SummaryCoordinates.cluster_id.isnot(None)
-        )
-        .all()
-    )
-
-    # 3) Group learners by cluster_id
-    learners_by_cluster = {}
-    for sc, enroll, learner in rows:
-        cid = sc.cluster_id
-        learners_by_cluster.setdefault(cid, []).append({
-            "enroll_id": enroll.id,
-            "learner_id": learner.id,
-            "learner_name": learner.name,
-        })
-
-    # 4) Build response list
-    cluster_list = []
-    for c in clusters:
-        cid = c.cluster_index  # we used cluster_index in summary_cluster
-        raw_keywords = c.top_keywords
-
-        # top_keywords column is JSON / text; normalize to Python list
-        if isinstance(raw_keywords, str):
-            try:
-                top_keywords = json.loads(raw_keywords)
-            except Exception:
-                top_keywords = []
-        else:
-            top_keywords = raw_keywords or []
-
-        cluster_list.append({
-            "cluster_id": cid,
-            "centroid_x": float(c.centroid_x) if c.centroid_x is not None else None,
-            "centroid_y": float(c.centroid_y) if c.centroid_y is not None else None,
-            "top_keywords": top_keywords,
-            "learners": learners_by_cluster.get(cid, []),
-        })
-
-    return jsonify({
-        "course_id": course_id,
-        "topic_id": topic_id,
-        "clusters": cluster_list,
-    })
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e), "message": "Internal Server Error"}), 500
+# Removed legacy get_summary_clusters. 
+# Topic-aware clusters are now handled by routes_clusters.py

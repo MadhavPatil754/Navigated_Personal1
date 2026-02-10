@@ -1,32 +1,35 @@
-// frontend/src/Components/ClusterTable.jsx
+import { Table, Button, Badge, Alert } from "react-bootstrap";
 import React, { useEffect, useState } from "react";
-import Table from "react-bootstrap/Table";
-import Button from "react-bootstrap/Button";
-import { getResponseGet } from "../lib/utils"; // adjust if your utils path differs
+import ClusterCard from "./ClusterCard"; // Ensure this matches your file path
+import { getResponseGet } from "../lib/utils";
 
-const ClusterTable = ({ courseId, topicId, onHighlightCluster }) => {
+const ClusterTable = ({ courseId, topicId, onHighlightCluster, onClustersLoaded }) => {
   const [loading, setLoading] = useState(false);
   const [clusters, setClusters] = useState([]);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     const load = async () => {
-      if (!courseId || !topicId) {
+      if (!courseId) {
         setClusters([]);
         return;
       }
       setLoading(true);
       setError(null);
       try {
-        const resp = await getResponseGet(
-          `/summary-clusters/${courseId}/${topicId}`
-        );
-        // your getResponseGet usually returns object with { data: ... }
+        // 🔹 Use topic-specific clusters if topicId is active, else global
+        const endpoint = topicId 
+          ? `/summary-clusters/${courseId}/${topicId}`
+          : `/course-clusters/${courseId}`;
+          
+        const resp = await getResponseGet(endpoint);
         const data = resp?.data ?? resp;
-        setClusters(data?.clusters ?? []);
+        const clusterList = data?.clusters ?? [];
+        setClusters(clusterList);
+        if (onClustersLoaded) onClustersLoaded(clusterList);
       } catch (err) {
         console.error("Failed to load clusters", err);
-        setError("Failed to load clusters (check backend /summary-clusters)");
+        setError("Failed to load clusters");
         setClusters([]);
       } finally {
         setLoading(false);
@@ -35,103 +38,68 @@ const ClusterTable = ({ courseId, topicId, onHighlightCluster }) => {
     load();
   }, [courseId, topicId]);
 
-  if (!topicId)
-    return <div style={{ marginTop: 8 }}>Select a topic to view clusters.</div>;
+  if (!courseId)
+    return (
+      <div 
+        style={{ 
+          marginTop: 20, 
+          padding: 20, 
+          textAlign: "center", 
+          color: "#888",
+          backgroundColor: "#f9f9f9", 
+          borderRadius: "8px",
+          border: "1px dashed #ccc"
+        }}
+      >
+        Select a course to view cohort clusters.
+      </div>
+    );
 
   return (
-    <div style={{ marginTop: 12 }}>
-      <h5 style={{ marginBottom: 8 }}>Clusters for topic #{topicId}</h5>
+    <div style={{ marginTop: 24 }}>
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
+        <h5 style={{ margin: 0, fontWeight: 700, color: "#333" }}>Learner Cohorts</h5>
+        <Badge bg="secondary" style={{ marginLeft: 10, fontSize: "0.8rem" }}>
+          {clusters.length} Groups
+        </Badge>
+      </div>
 
-      {loading && <div>Loading clusters…</div>}
-      {error && <div style={{ color: "red" }}>{error}</div>}
-      {!loading && clusters.length === 0 && !error && (
-        <div>No clusters found for this topic yet.</div>
+      {loading && (
+        <div style={{ textAlign: "center", padding: 40, color: "#666" }}>
+          <i className="fa fa-spinner fa-spin" style={{ marginRight: 8 }}></i>
+          Analyzing learner data...
+        </div>
       )}
 
-      {clusters.map((c) => (
-        <div
-          key={c.cluster_index}
-          style={{
-            marginBottom: 16,
-            border: "1px solid #e7e7e7",
-            padding: 10,
-            borderRadius: 6,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <div>
-              <strong>Cluster {c.cluster_index}</strong>
-              <div style={{ fontSize: 12, color: "#555" }}>
-                centroid:{" "}
-                {c.centroid_x !== null && c.centroid_y !== null
-                  ? `${Number(c.centroid_x).toFixed(3)}, ${Number(
-                      c.centroid_y
-                    ).toFixed(3)}`
-                  : "n/a"}
-              </div>
-            </div>
+      {error && (
+        <Alert variant="danger" style={{ fontSize: "0.9rem" }}>
+          <i className="fa fa-exclamation-triangle" style={{ marginRight: 8 }}></i>
+          {error}
+        </Alert>
+      )}
 
-            <div>
-              {onHighlightCluster && (
-                <Button
-                  size="sm"
-                  variant="outline-primary"
-                  onClick={() => onHighlightCluster(c)}
-                  style={{ marginRight: 8 }}
-                >
-                  Highlight on map
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div style={{ marginTop: 8 }}>
-            <strong>Top keywords:</strong>{" "}
-            {Array.isArray(c.top_keywords)
-              ? c.top_keywords.join(", ")
-              : String(c.top_keywords ?? "")}
-          </div>
-
-          <div style={{ marginTop: 8 }}>
-            <Table size="sm" bordered hover>
-              <thead>
-                <tr>
-                  <th>Enroll ID</th>
-                  <th>Learner</th>
-                  <th>Position (x, y)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {c.learners && c.learners.length > 0 ? (
-                  c.learners.map((l) => (
-                    <tr key={l.enroll_id}>
-                      <td>{l.enroll_id}</td>
-                      <td>{l.learner_name ?? `enroll:${l.enroll_id}`}</td>
-                      <td>
-                        {l.x_coordinate !== null && l.y_coordinate !== null
-                          ? `${Number(l.x_coordinate).toFixed(3)}, ${Number(
-                              l.y_coordinate
-                            ).toFixed(3)}`
-                          : "-"}
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan="3">No learners in this cluster</td>
-                  </tr>
-                )}
-              </tbody>
-            </Table>
-          </div>
+      {!loading && clusters.length === 0 && !error && (
+        <div style={{ padding: 20, textAlign: "center", color: "#666", fontStyle: "italic" }}>
+          No clusters formed yet. Wait for learners to submit summaries.
         </div>
-      ))}
+      )}
+
+      {/* Responsive Grid Layout */}
+      <div 
+        style={{ 
+          display: "grid", 
+          gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", 
+          gap: "20px" 
+        }}
+      >
+        {clusters.map((c) => (
+          <ClusterCard
+            key={c.cluster_index}
+            cluster={c}
+            onHighlight={onHighlightCluster}
+          />
+        ))}
+      </div>
     </div>
   );
 };

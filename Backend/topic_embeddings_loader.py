@@ -150,3 +150,4 @@ def get_topic_embeddings(course_id: int):
     embeddings, _ = compute_topic_embeddings_for_course(course_id, commit=True)
     topic_embeddings_by_course[course_id] = embeddings
     return embeddings
+

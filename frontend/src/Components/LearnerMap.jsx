@@ -637,6 +637,7 @@ const LearnerMap = ({
     courseId,
     learnerAtResourcePos,
     setLearnerAtResourcePos,
+    clusters = [],
 }) => {
     const [data, setData] = useState([]);
     const [moduleData, setModuleData] = useState([]);
@@ -994,6 +995,102 @@ const LearnerMap = ({
                     ) : (
                         <div>No learners to display</div>
                     )}
+
+                    {learnerAtResourcePos && (
+                        <LearnerAtResource
+                            tooltipRef={tooltipRef}
+                            transform={transform}
+                            xScale={xScale}
+                            yScale={yScale}
+                            pos={learnerAtResourcePos}
+                            enrolledLearner={enrolledLearner}
+                        />
+                    )}
+
+                    {/* NEW: Render Clusters (Centroids and Grouping Lines) */}
+                    {clusters && clusters.length > 0 && clusters.map((cluster, idx) => {
+                        const clusterColor = ["#667eea", "#FF6B6B", "#11998e", "#FC466B", "#f6d365"][cluster.cluster_index % 5];
+                        const cx = xScale(cluster.centroid_x);
+                        const cy = yScale(cluster.centroid_y);
+
+                        return (
+                            <g key={`cluster-group-${cluster.cluster_index}`}>
+                                {/* Lines from learners to centroid */}
+                                {cluster.learners.map((learner) => {
+                                    if (learner.x_coordinate === null || learner.y_coordinate === null) return null;
+                                    return (
+                                        <line
+                                            key={`line-${cluster.cluster_index}-${learner.enroll_id}`}
+                                            x1={xScale(learner.x_coordinate)}
+                                            y1={yScale(learner.y_coordinate)}
+                                            x2={cx}
+                                            y2={cy}
+                                            stroke={clusterColor}
+                                            strokeWidth={1 * inverseScale}
+                                            strokeOpacity={0.4}
+                                            strokeDasharray="4 2"
+                                        />
+                                    );
+                                })}
+
+                                {/* Centroid Star Marker */}
+                                <g
+                                    onMouseOver={(e) => {
+                                        const tooltip = d3.select(tooltipRef.current);
+                                        tooltip
+                                            .style("visibility", "visible")
+                                            .html(`
+                                                <div style="padding: 8px;">
+                                                    <strong style="color:${clusterColor}">Cluster ${cluster.cluster_index} Centroid</strong><br/>
+                                                    <strong>Keywords:</strong> ${cluster.top_keywords.slice(0, 5).join(", ")}<br/>
+                                                    <strong>Size:</strong> ${cluster.learners.length} Students
+                                                </div>
+                                            `)
+                                            .style("left", `${e.pageX}px`)
+                                            .style("top", `${e.pageY - 100}px`);
+                                    }}
+                                    onMouseMove={(e) => {
+                                        d3.select(tooltipRef.current)
+                                            .style("left", `${e.pageX}px`)
+                                            .style("top", `${e.pageY - 100}px`);
+                                    }}
+                                    onMouseOut={() => d3.select(tooltipRef.current).style("visibility", "hidden")}
+                                >
+                                    <circle
+                                        cx={cx}
+                                        cy={cy}
+                                        r={18 * inverseScale}
+                                        fill="#fff"
+                                        stroke={clusterColor}
+                                        strokeWidth={3 * inverseScale}
+                                        style={{ filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.2))" }}
+                                    />
+                                    <text
+                                        x={cx}
+                                        y={cy}
+                                        fill={clusterColor}
+                                        fontSize={`${20 * inverseScale}px`}
+                                        fontFamily="FontAwesome"
+                                        textAnchor="middle"
+                                        dominantBaseline="middle"
+                                    >
+                                        {"\uf005"} {/* FA Star */}
+                                    </text>
+                                    <text
+                                        x={cx}
+                                        y={cy + 30 * inverseScale}
+                                        fill={clusterColor}
+                                        fontSize={`${10 * inverseScale}px`}
+                                        fontWeight="bold"
+                                        textAnchor="middle"
+                                        style={{ textShadow: "1px 1px 2px white" }}
+                                    >
+                                        GROUP {cluster.cluster_index}
+                                    </text>
+                                </g>
+                            </g>
+                        );
+                    })}
                     {journeyData && showJourney && (
                         <JourneyMap
                             journeyData={journeyData}

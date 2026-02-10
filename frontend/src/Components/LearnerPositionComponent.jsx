@@ -25,8 +25,9 @@ const LearnerPositionComponent = ({
             .style("visibility", "visible")
             .html(
                 `<div>
-            <strong>Learner:</strong><br>
-            Position: ${pos[0].toFixed(3)}, ${pos[1].toFixed(3)}
+            <strong style="color:#667eea">${enrolledLearner.learner_name}</strong><br/>
+            <strong>Cluster:</strong> ${enrolledLearner.cluster_index !== null ? enrolledLearner.cluster_index : "N/A"}<br/>
+            <strong>Position:</strong> ${pos[0].toFixed(3)}, ${pos[1].toFixed(3)}
         </div>`
             )
             .style("left", `${event.pageX + 15}px`)
@@ -82,9 +83,10 @@ const LearnerPositionComponent = ({
                     y={yScale(pos[1]) - 10 * inverseScale} // Place it slightly above the icon
                     fill="black"
                     fontSize={`${12 * inverseScale}px`} // Adjust the font size as needed
+                    fontWeight="bold"
                     textAnchor="middle"
                 >
-                    {enrolledLearner.learner_name}
+                    {enrolledLearner.learner_name} {enrolledLearner.cluster_index !== null ? `(G${enrolledLearner.cluster_index})` : ""}
                 </text>
             </g>
 

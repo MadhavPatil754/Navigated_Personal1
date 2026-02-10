@@ -18,10 +18,12 @@ from learning_summary_core import summary_to_coordinates, cluster_summaries, ext
 from topic_embeddings_loader import get_topic_embeddings
 import modelsRoutes # to expose routes
 from routes_summary import summary_bp
+from routes_clusters import clusters_bp
 from cli_backfill import backfill_topics
 
 # Register blueprint(s)
 app.register_blueprint(summary_bp)
+app.register_blueprint(clusters_bp)
 
 # Register CLI command(s)
 app.cli.add_command(backfill_topics)
@@ -367,149 +369,8 @@ def get_course_name(course_id):
         return jsonify({'error': 'Course not found'}), 404
 
 # routes_summary.py
-
-
-
-summary_bp = Blueprint("summary_bp", __name__)
-
-
-@summary_bp.route("/api/summary", methods=["POST"])
-def submit_learning_summary():
-    """
-    Body:
-    {
-      "enroll_id": <int>,
-      "course_id": <int>,
-      "summary_text": "<string>"
-    }
-
-    Response:
-    {
-      "summary_id": ...,
-      "new_position": {"x": ..., "y": ...},
-      "polyline": [...],
-      "cluster_id": ...,
-      "cluster_keywords": [...]
-    }
-    """
-    data = request.get_json() or {}
-    enroll_id = data.get("enroll_id")
-    course_id = data.get("course_id")
-    topic_id = data.get("topic_id")
-    summary_text = data.get("summary_text", "")
-
-    if not enroll_id or not course_id or not topic_id or not summary_text:
-        return jsonify({"error": "Missing enroll_id, course_id, topic_id or summary_text"}), 400
-
-    enroll = Enroll.query.get(enroll_id)
-    if not enroll:
-        return jsonify({"error": "Invalid enroll_id"}), 400
-
-    # ---- 1. Topic embeddings for this course ----
-    topic_embeddings = get_topic_embeddings(course_id)
-    if not topic_embeddings:
-        return jsonify({"error": "No topics/embeddings for this course"}), 400
-
-    # ---- 2. Summary -> polyline + (x,y) ----
-    polyline_dicts, x, y = summary_to_coordinates(
-        summary_text,
-        topic_embeddings=topic_embeddings,
-        num_keywords=10,
-        beta=15.0
-    )
-
-    polyline_json = json.dumps(polyline_dicts)
-
-    # ---- 3. Save SummaryCoordinates ----
-    sc = SummaryCoordinates(
-        enroll_id=enroll_id,
-        course_id=course_id,
-        topic_id=topic_id,
-        summary=summary_text,
-        polyline=polyline_json,
-        x_coordinate=x,
-        y_coordinate=y
-    )
-    db.session.add(sc)
-
-    # ---- 4. Update Enroll record ----
-    enroll.x_coordinate = x
-    enroll.y_coordinate = y
-    enroll.polyline = polyline_json
-
-    db.session.flush()  # ensure sc.id is available
-
-    # ---- 5. Recompute clusters for this specific COURSE + TOPIC ----
-    all_summaries = SummaryCoordinates.query.filter_by(course_id=course_id, topic_id=topic_id).all()
-
-    poly_arrays = []
-    keywords_per_summary = []
-
-    for row in all_summaries:
-        pl = json.loads(row.polyline) if row.polyline else []
-        arr = np.array([p["y"] for p in pl], dtype=float)
-        poly_arrays.append(arr)
-
-        kws, _ = extract_keywords_for_text(row.summary, num_keywords=10)
-        keywords_per_summary.append(kws)
-
-    labels, top_keywords = cluster_summaries(poly_arrays, keywords_per_summary)
-
-    # ---- 6. Recreate SummaryCluster rows for this course + topic ----
-    SummaryCluster.query.filter_by(course_id=course_id, topic_id=topic_id).delete()
-    db.session.flush()
-
-    # Compute cluster centroids from (x,y) of each SummaryCoordinates
-    from collections import defaultdict
-    cluster_points = defaultdict(list)
-    for row, lab in zip(all_summaries, labels):
-        if row.x_coordinate is not None and row.y_coordinate is not None:
-            cluster_points[int(lab)].append(
-                (float(row.x_coordinate), float(row.y_coordinate))
-            )
-
-    clusters_by_index = {}
-    for lab, pts in cluster_points.items():
-        if not pts:
-            continue
-        cx = sum(p[0] for p in pts) / len(pts)
-        cy = sum(p[1] for p in pts) / len(pts)
-        cluster = SummaryCluster(
-            course_id=course_id,
-            topic_id=topic_id,
-            cluster_index=int(lab),
-            centroid_x=cx,
-            centroid_y=cy,
-            top_keywords=top_keywords.get(lab, [])
-        )
-        db.session.add(cluster)
-        db.session.flush()
-        clusters_by_index[lab] = cluster
-
-    # ---- 7. Attach cluster_id (primary key) to SummaryCoordinates ----
-    for row, lab in zip(all_summaries, labels):
-        cluster_obj = clusters_by_index.get(int(lab))
-        if cluster_obj:
-            row.cluster_id = cluster_obj.id
-
-    db.session.commit()
-
-    # label for current summary is the last label (since we appended last)
-    current_label = int(labels[-1]) if len(labels) else None
-    current_cluster = clusters_by_index.get(current_label)
-    current_keywords = current_cluster.top_keywords if current_cluster else []
-
-    return jsonify({
-        "summary_id": sc.id,
-        "new_position": {
-            "x": float(x),
-            "y": float(y),
-        },
-        "polyline": polyline_dicts,
-        "cluster_id": sc.cluster_id,
-        "cluster_keywords": current_keywords,
-    })
-
+# Removed duplicate submit_learning_summary logic. 
+# It is now handled by summary_bp in routes_summary.py
 
 
 if __name__ == "__main__":

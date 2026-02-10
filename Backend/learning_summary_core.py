@@ -35,6 +35,19 @@ nltk.download('punkt', quiet=True)
 
 stop_words = set(stopwords.words('english'))
 
+# ---- LOGIC.PY GRADE MAP ----
+GRADE_MAP = {
+    "A": 1.0,
+    "A-": 0.925,
+    "B+": 0.85,
+    "B": 0.75,
+    "B-": 0.675,
+    "C+": 0.6,
+    "C": 0.5,
+    "D": 0.25,
+    "F": 0.0
+}
+
 
 # ---- PREPROCESSING (same structure as utils_preprocess_text) ----
 
@@ -217,6 +230,47 @@ def beta_scale_array(arr, beta=15.0):
     return np.array(v2, dtype=float)
 
 
+# ---- CUMULATIVE AGGREGATION (Highline Logic) ----
+
+def update_cumulative_polyline(old_poly_json, new_poly_list, grade=None):
+    """
+    Implements the 'highline' logic from logic.py:
+    Takes the element-wise maximum of the existing polyline and the new one.
+    Also scales by grade if provided.
+    """
+    # 1. Prepare new polyline array
+    new_arr = np.array([p['y'] for p in new_poly_list], dtype=float)
+
+    # 2. Scale by grade if exists
+    if grade and grade in GRADE_MAP:
+        new_arr = new_arr * GRADE_MAP[grade]
+
+    # 3. Handle old polyline
+    if not old_poly_json:
+        return new_arr.tolist()
+
+    try:
+        old_data = json.loads(old_poly_json)
+        # Handle both list of dicts [{x,y}] and list of numbers
+        if isinstance(old_data, list) and len(old_data) > 0:
+            if isinstance(old_data[0], dict):
+                old_arr = np.array([p['y'] for p in old_data], dtype=float)
+            else:
+                old_arr = np.array(old_data, dtype=float)
+        else:
+            return new_arr.tolist()
+    except Exception:
+        return new_arr.tolist()
+
+    # 4. Max Logic
+    if len(old_arr) != len(new_arr):
+        # Fallback if lengths don't match (shouldn't happen in same course)
+        return new_arr.tolist()
+
+    final_arr = np.maximum(old_arr, new_arr)
+    return final_arr.tolist()
+
+
 # ---- RADIAL PROJECTION TO 2D (rad_plot_axes + rad_plot_poly) ----
 
 def rad_plot_axes(num, x_max=1.0, y_max=1.0):
@@ -367,7 +421,7 @@ def cluster_summaries(poly_arrays, keywords_per_summary, opt_k=None):
                     opt_k = 1
                     for i, sse in enumerate(Sum_of_squared_distances):
                         p = Point(i + 1, sse)
-                        dist = base_line.distance(p)
+                        dist = float(base_line.distance(p)) # ensure float
                         if dist > mx:
                             mx = dist
                             opt_k = i + 1

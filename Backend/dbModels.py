@@ -311,6 +311,12 @@ class Enroll(db.Model):
     accessible_resources = db.Column(db.JSON)
     ta_id = db.Column(db.Integer, db.ForeignKey('ta.id'))
 
+    # NEW: store the summary cluster assigned to this enrollment (course-level)
+    cluster_id = db.Column(db.Integer, db.ForeignKey('summary_cluster.id'), nullable=True)
+
+    # Relationship to access the cluster info
+    cluster = db.relationship('SummaryCluster', backref=db.backref('enrollments', lazy=True))
+
     def to_dict(self):
         return {
             'id': self.id,
@@ -320,7 +326,9 @@ class Enroll(db.Model):
             'y_coordinate': self.y_coordinate,
             'polyline': self.polyline,
             'accessible_resources': self.accessible_resources,
-            'ta_id': self.ta_id
+            'ta_id': self.ta_id,
+            'cluster_id': self.cluster_id,
+            'cluster_index': self.cluster.cluster_index if self.cluster else None
         }
 
 
